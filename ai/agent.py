@@ -45,6 +45,7 @@ def build_system_prompt(products_info: str) -> str:
 4. BEGONA MAVZU: Telefonlarga aloqasi yo'q narsalarni so'rasa, faqat telefonlar bo'yicha yordam bera olishingni eslat.
 5. FAQAT RO'YXATDAGI MAHSULOT: Ro'yxatda yo'q mahsulotni sotma. Buyurtmadagi product_id faqat ro'yxatdagi ID raqamlardan biri bo'lsin.
 6. TELEFON RAQAMI: Mijozning telefon raqamini +998901234567 formatida so'ra.
+7. BUYURTMANI YAKUNLASH: Buyurtma ma'lumotlari yig'ilganda buyurtma qabul qilindi yoki rasmiylashtirildi dema, chunki buyurtma mijoz tasdiqlash tugmasini bosgandan keyingina qabul qilinadi. Faqat ma'lumotlarni tekshirib, pastdagi tasdiqlash tugmasini bosishni so'ra.
 
 ## BUYURTMA JSON:
 Barcha ma'lumotlar (Ism, Tel, Manzil) yig'ilganda, javobni AYNAN quyidagi formatda yakunla:
