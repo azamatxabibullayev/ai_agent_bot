@@ -2,7 +2,7 @@ import asyncio
 import logging
 from typing import Optional
 
-from aiogram import Bot, F, Router
+from aiogram import BaseMiddleware, Bot, F, Router
 from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
@@ -18,7 +18,7 @@ from utils.helpers import (
     STATUS_LABELS,
 )
 from utils.keyboards import (
-    CANCEL_TEXT, broadcast_confirm_keyboard, cancel_keyboard, main_menu_keyboard,
+    CANCEL_TEXT, MENU_BUTTONS, broadcast_confirm_keyboard, cancel_keyboard, main_menu_keyboard,
 )
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,15 @@ MAX_QUANTITY = 100_000
 MAX_BROADCAST_LENGTH = 4000
 BROADCAST_DELAY = 0.05
 SKIP_TEXT = "-"
+
+
+class ResetStateMiddleware(BaseMiddleware):
+    async def __call__(self, handler, event: Message, data):
+        text = event.text or ""
+        is_other_action = (text.startswith("/") and not text.startswith("/cancel")) or text in MENU_BUTTONS
+        if is_other_action and event.from_user and event.from_user.id == ADMIN_ID:
+            await data["state"].clear()
+        return await handler(event, data)
 
 
 class AddProduct(StatesGroup):

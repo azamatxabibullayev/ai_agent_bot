@@ -10,6 +10,7 @@ from aiogram.types import ErrorEvent
 
 from config import ADMIN_ID, BOT_TOKEN
 from database.connection import engine
+from handlers.admin import ResetStateMiddleware
 from handlers.admin import router as admin_router
 from handlers.orders import router as orders_router
 from handlers.start import router as start_router
@@ -63,6 +64,7 @@ async def main():
     dp.startup.register(on_startup)
     dp.shutdown.register(on_shutdown)
     dp.errors.register(on_error)
+    dp.message.outer_middleware(ResetStateMiddleware())
 
     dp.include_router(start_router)
     dp.include_router(admin_router)

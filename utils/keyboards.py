@@ -4,19 +4,19 @@ from aiogram.types import (
 from aiogram.utils.keyboard import InlineKeyboardBuilder, ReplyKeyboardBuilder
 
 CANCEL_TEXT = "❌ Bekor qilish"
+ORDER_TEXT = "🛍 Buyurtma berish"
+PRODUCTS_TEXT = "📦 Mahsulotlar"
+MY_ORDERS_TEXT = "📋 Mening buyurtmalarim"
+HELP_TEXT = "ℹ️ Yordam"
+CLEAR_TEXT = "🔄 Suhbatni tozalash"
+MENU_BUTTONS = frozenset({ORDER_TEXT, PRODUCTS_TEXT, MY_ORDERS_TEXT, HELP_TEXT, CLEAR_TEXT})
 
 
 def main_menu_keyboard() -> ReplyKeyboardMarkup:
     builder = ReplyKeyboardBuilder()
-    builder.row(
-        KeyboardButton(text="🛍 Buyurtma berish"),
-        KeyboardButton(text="📦 Mahsulotlar"),
-    )
-    builder.row(
-        KeyboardButton(text="📋 Mening buyurtmalarim"),
-        KeyboardButton(text="ℹ️ Yordam"),
-    )
-    builder.row(KeyboardButton(text="🔄 Suhbatni tozalash"))
+    builder.row(KeyboardButton(text=ORDER_TEXT), KeyboardButton(text=PRODUCTS_TEXT))
+    builder.row(KeyboardButton(text=MY_ORDERS_TEXT), KeyboardButton(text=HELP_TEXT))
+    builder.row(KeyboardButton(text=CLEAR_TEXT))
     return builder.as_markup(resize_keyboard=True)
 
 
