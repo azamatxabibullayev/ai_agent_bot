@@ -12,12 +12,11 @@ Built with Python, aiogram 3, Google Gemini, PostgreSQL, SQLAlchemy (async), Ale
 
 ### User
 
-<img width="448" height="513" alt="image" src="https://github.com/user-attachments/assets/a6642e23-68cf-4001-a379-09080540ce6e" />
-
+<p align="center"><img width="400" alt="User chat" src="https://github.com/user-attachments/assets/a6642e23-68cf-4001-a379-09080540ce6e" /></p>
 
 ### Admin
 
-<img width="418" height="742" alt="image" src="https://github.com/user-attachments/assets/625f0951-cca4-4807-9d74-0875fe0c3838" />
+<p align="center"><img width="400" alt="Admin panel" src="https://github.com/user-attachments/assets/625f0951-cca4-4807-9d74-0875fe0c3838" /></p>
 
 
 ## How to run
