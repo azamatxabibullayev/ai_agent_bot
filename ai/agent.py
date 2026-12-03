@@ -1,30 +1,35 @@
-import os
 import json
+import logging
 import re
-from itertools import cycle
-from typing import Optional, List, Dict, Any
+from dataclasses import dataclass
+from typing import Optional
+
 from google import genai
 from google.genai import types
-from dotenv import load_dotenv
 
-load_dotenv()
+from config import GEMINI_API_KEY, GEMINI_MODEL
+from database.models import Product
+from utils.helpers import format_price
 
-api_keys_str = os.getenv("GEMINI_API_KEYS", "")
-if not api_keys_str:
-    api_keys_str = os.getenv("GEMINI_API_KEY", "")
+logger = logging.getLogger(__name__)
 
-API_KEYS_POOL = [key.strip() for key in api_keys_str.split(",") if key.strip()]
-
-if not API_KEYS_POOL:
-    raise ValueError("XATOLIK: .env faylida GEMINI_API_KEYS yoki GEMINI_API_KEY topilmadi!")
-
-keys_iterator = cycle(API_KEYS_POOL)
+ORDER_START = "===ORDER_DATA==="
+ORDER_PATTERN = re.compile(r"===ORDER_DATA===\s*(.*?)\s*===END_ORDER===", re.DOTALL)
+MAX_PRODUCTS = 30
+MAX_HISTORY_MESSAGES = 10
 
 
-def get_next_client() -> genai.Client:
-    current_key = next(keys_iterator)
-    print(f"🤖 AI so'rovi uchun kalit almashtirildi: ...{current_key[-8:]}")
-    return genai.Client(api_key=current_key)
+class AIError(Exception):
+    def __init__(self, rate_limited: bool = False):
+        super().__init__("AI request failed")
+        self.rate_limited = rate_limited
+
+
+@dataclass
+class AIReply:
+    text: str
+    order: Optional[dict] = None
+    order_invalid: bool = False
 
 
 def build_system_prompt(products_info: str) -> str:
@@ -36,16 +41,17 @@ def build_system_prompt(products_info: str) -> str:
 ## QOIDALAR:
 1. FORMATLASH: Hech qanday yulduzchalar (*), panjaralar (#) yoki minus (-) belgilarini ishlatma! Oddiy va abzasli matn bilan yoz.
 2. TAKRORIY SALOMLASHISH: Suhbat davomida qayta-qayta salom berma. Faqat boshida bir marta salomlash.
-3. TELEFON MAVZUSI: Solishtirish savollariga juda qisqa (2 ta gap) javob ber va darhol gapni ombordagi modellarga bur. 
+3. TELEFON MAVZUSI: Solishtirish savollariga juda qisqa (2 ta gap) javob ber va darhol gapni ombordagi modellarga bur.
 4. BEGONA MAVZU: Telefonlarga aloqasi yo'q narsalarni so'rasa, faqat telefonlar bo'yicha yordam bera olishingni eslat.
+5. FAQAT RO'YXATDAGI MAHSULOT: Ro'yxatda yo'q mahsulotni sotma. Buyurtmadagi product_id faqat ro'yxatdagi ID raqamlardan biri bo'lsin.
+6. TELEFON RAQAMI: Mijozning telefon raqamini +998901234567 formatida so'ra.
 
 ## BUYURTMA JSON:
 Barcha ma'lumotlar (Ism, Tel, Manzil) yig'ilganda, javobni AYNAN quyidagi formatda yakunla:
 ===ORDER_DATA===
 {{
   "ready": true,
-  "product_name": "mahsulot nomi",
-  "product_id": null,
+  "product_id": 1,
   "quantity": 1,
   "customer_name": "Ism Familiya",
   "customer_phone": "+998901234567",
@@ -57,106 +63,74 @@ Jarayon to'liq bo'lmasa "ready": false qo'y. Oddiy gaplashganda JSON qo'shma.
 """
 
 
-def parse_order_from_response(response_text: str) -> Optional[Dict[str, Any]]:
-    pattern = r"===ORDER_DATA===\s*(.*?)\s*===END_ORDER==="
-    match = re.search(pattern, response_text, re.DOTALL)
-    if match:
-        try:
-            order_data = json.loads(match.group(1).strip())
-            return order_data
-        except json.JSONDecodeError:
-            return None
-    return None
+def format_products_for_ai(products: list[Product]) -> str:
+    if not products:
+        return "Omborda mahsulot yo'q."
+
+    lines = []
+    for product in products[:MAX_PRODUCTS]:
+        parts = [f"ID {product.id}", product.model, product.color, product.storage]
+        parts.append(f"{format_price(product.price)} so'm")
+        lines.append(" | ".join(part for part in parts if part))
+    return "\n".join(lines)
 
 
-def clean_response_text(response_text: str) -> str:
-    pattern = r"===ORDER_DATA===.*?===END_ORDER==="
-    cleaned = re.sub(pattern, "", response_text, flags=re.DOTALL)
-    return cleaned.strip()
+def parse_reply(raw_text: str) -> AIReply:
+    match = ORDER_PATTERN.search(raw_text)
+    if match is None:
+        if ORDER_START in raw_text:
+            return AIReply(raw_text.split(ORDER_START)[0].strip(), order_invalid=True)
+        return AIReply(raw_text.strip())
+
+    text = ORDER_PATTERN.sub("", raw_text).strip()
+    try:
+        order = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return AIReply(text, order_invalid=True)
+    if not isinstance(order, dict):
+        return AIReply(text, order_invalid=True)
+    return AIReply(text, order=order)
 
 
 class AIAgent:
     def __init__(self):
-        self.model_name = "gemini-2.5-flash"
+        self.client = genai.Client(api_key=GEMINI_API_KEY)
 
     async def get_response(
             self,
             user_message: str,
-            conversation_history: List[Dict[str, str]],
+            history: list[tuple[str, str]],
             products_info: str,
-    ) -> tuple[str, Optional[Dict[str, Any]]]:
-
-        system_prompt = build_system_prompt(products_info)
-        contents = []
-
-        limited_history = conversation_history[-4:] if conversation_history else []
-
-        if limited_history:
-            for msg in limited_history[:-1]:
-                role = "user" if msg["role"] == "user" else "model"
-                contents.append(
-                    types.Content(
-                        role=role,
-                        parts=[types.Part.from_text(text=msg["message"])]
-                    )
-                )
-
+    ) -> AIReply:
+        contents = [
+            types.Content(role=role, parts=[types.Part.from_text(text=text)])
+            for role, text in history[-MAX_HISTORY_MESSAGES:]
+            if text
+        ]
+        while contents and contents[0].role != "user":
+            contents.pop(0)
         contents.append(
-            types.Content(
-                role="user",
-                parts=[types.Part.from_text(text=user_message)]
-            )
+            types.Content(role="user", parts=[types.Part.from_text(text=user_message)])
         )
 
         try:
-            current_client = get_next_client()
-
-            response = await current_client.aio.models.generate_content(
-                model=self.model_name,
+            response = await self.client.aio.models.generate_content(
+                model=GEMINI_MODEL,
                 contents=contents,
                 config=types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    max_output_tokens=300,
-                    temperature=0.3
-                )
+                    system_instruction=build_system_prompt(products_info),
+                    max_output_tokens=600,
+                    temperature=0.3,
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                ),
             )
-            response_text = response.text
+        except Exception as exc:
+            logger.exception("Gemini request failed")
+            error_text = str(exc)
+            raise AIError("429" in error_text or "RESOURCE_EXHAUSTED" in error_text) from exc
 
-            order_data = parse_order_from_response(response_text)
-            clean_text = clean_response_text(response_text)
-
-            return clean_text, order_data
-
-        except Exception as e:
-            error_str = str(e)
-            if "429" in error_str or "RESOURCE_EXHAUSTED" in error_str:
-                error_msg = "Hozirda bandman. Iltimos, 30 soniyadan keyin qayta yozing."
-            else:
-                error_msg = "Tizimda uzilish bo'ldi. Birozdan so'ng qayta yozib ko'ring."
-
-            return error_msg, None
-
-    async def get_simple_response(self, prompt: str) -> str:
-        try:
-            current_client = get_next_client()
-            response = await current_client.aio.models.generate_content(
-                model=self.model_name,
-                contents=prompt
-            )
-            return response.text
-        except Exception as e:
-            return f"Xatolik: {str(e)}"
-
-
-def format_products_for_ai(products: list) -> str:
-    if not products:
-        return "Omborda mahsulot yo'q."
-
-    limited_products = products[:5]
-
-    lines = []
-    for p in limited_products:
-        line = f"- {p.model} | {p.color or ''} | Narx: {p.price:,.0f} so'm | ID: {p.id}"
-        lines.append(line)
-
-    return "\n".join(lines)
+        reply = parse_reply(response.text or "")
+        if not reply.text and reply.order is None and not reply.order_invalid:
+            logger.error("Gemini returned an empty response")
+            raise AIError()
+        return reply

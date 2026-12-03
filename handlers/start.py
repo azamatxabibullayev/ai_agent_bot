@@ -1,15 +1,12 @@
-from aiogram import Router, F
-from aiogram.types import Message
-from aiogram.filters import CommandStart, Command
+from aiogram import F, Router
+from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
+from aiogram.types import Message
 
 from database.connection import AsyncSessionLocal
-from database.crud import (
-    get_or_create_user, get_available_products,
-    clear_conversation_history
-)
-from utils.keyboards import main_menu_keyboard, back_keyboard
-from utils.helpers import format_product_list
+from database.crud import clear_conversation_history, get_available_products, get_or_create_user
+from utils.helpers import chunk_text, escape, format_product_list
+from utils.keyboards import main_menu_keyboard
 
 router = Router()
 
@@ -19,7 +16,7 @@ async def cmd_start(message: Message, state: FSMContext):
     await state.clear()
 
     async with AsyncSessionLocal() as session:
-        user = await get_or_create_user(
+        await get_or_create_user(
             session,
             telegram_id=message.from_user.id,
             username=message.from_user.username,
@@ -27,13 +24,12 @@ async def cmd_start(message: Message, state: FSMContext):
         )
 
     await message.answer(
-        f"👋 Salom, <b>{message.from_user.first_name}</b>!\n\n"
+        f"👋 Salom, <b>{escape(message.from_user.first_name)}</b>!\n\n"
         f"🤖 Men <b>TechShop AI Assistenti</b>man.\n"
         f"Sizga telefon va texnika buyurtma berishda yordam beraman.\n\n"
         f"📱 Nima xizmat? Shunchaki yozing — men tushunarman!\n"
         f"Masalan: <i>\"iPhone 15 kerak\"</i> yoki <i>\"eng arzon telefon qaysi?\"</i>",
         reply_markup=main_menu_keyboard(),
-        parse_mode="HTML"
     )
 
 
@@ -52,8 +48,7 @@ async def cmd_help(message: Message):
         "/myorders — Mening buyurtmalarim\n"
         "/clear — Suhbatni tozalash\n\n"
         "💬 Shunchaki xabar yozing — AI sizga yordam beradi!",
-        parse_mode="HTML",
-        reply_markup=main_menu_keyboard()
+        reply_markup=main_menu_keyboard(),
     )
 
 
@@ -63,12 +58,8 @@ async def show_products(message: Message):
     async with AsyncSessionLocal() as session:
         products = await get_available_products(session)
 
-    text = format_product_list(products)
-    await message.answer(
-        text,
-        parse_mode="HTML",
-        reply_markup=main_menu_keyboard()
-    )
+    for chunk in chunk_text(format_product_list(products)):
+        await message.answer(chunk, reply_markup=main_menu_keyboard())
 
 
 @router.message(F.text == "🔄 Suhbatni tozalash")
@@ -80,5 +71,5 @@ async def clear_chat(message: Message, state: FSMContext):
 
     await message.answer(
         "🔄 Suhbat tarixi tozalandi. Yangi suhbat boshlashingiz mumkin!",
-        reply_markup=main_menu_keyboard()
+        reply_markup=main_menu_keyboard(),
     )
