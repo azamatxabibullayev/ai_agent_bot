@@ -1,54 +1,52 @@
-# 📱 TechShop AI Agent Bot
+# TechShop AI Sales Bot
 
-Ushbu Telegram bot "TechShop" smartfonlar do'koni uchun sun'iy intellekt asosida ishlaydigan virtual sotuvchi hisoblanadi. Bot mijozlar bilan xuddi haqiqiy odamdek muloqot qiladi, do'kondagi telefonlarni tavsiya etadi va buyurtmalarni avtomatik qabul qiladi.
+## About
 
----
+TechShop AI Sales Bot is a Telegram bot that acts as a virtual salesperson for a smartphone store. It chats with customers in Uzbek, recommends phones that are actually in stock, collects the customer's name, phone number and address, and creates an order automatically.
 
-## 🛠️ Bot nima ishlar qila oladi?
+Orders go through a two-step confirmation: the customer confirms the order first, then the admin accepts or rejects it, and stock is updated atomically. Admins manage the catalog directly from Telegram (add products, change price and quantity, take products off sale or put them back) and can broadcast a message to all users.
 
-* **Aqlli Sotuvchi Tizimi:** Mijozlarning "iPhone yoki Samsung yaxshimi?" kabi umumiy savollariga qisqa javob berib, darhol gapni do'kondagi mavjud modellarni sotishga buradi.
-* **Avtomatik Buyurtma Qabul Qilish:** Mijoz telefon sotib olishga rozi bo'lsa, uning Ismi, Telefon raqami va Manzilini qisqa qilib so'rab oladi va ma'lumotlarni bazaga saqlaydi.
-* **Begona Mavzularni Cheklash:** Agar mijoz do'kondan tashqari (ob-havo, ovqatlar, siyosat va hk) mavzularda yozsa, xushmuomalalik bilan faqat telefonlar bo'yicha yordam bera olishini eslatadi.
-* **Token va Limit Tejamkorligi:** Bitta tekin API kalit tezda tugab qolmasligi uchun faqat oxirgi 4 ta xabarni eslab qoladi va bazadagi faqat eng asosiy 5 ta mahsulotni AIga taqdim etadi.
-* **Chiroyli Formatlash:** Javoblarda hech qanday yulduzchalar (*), panjaralar (#) yoki minus (-) belgilari ishlatilmaydi. Oddiy va tushunarli abzaslar bilan javob beradi.
+Built with Python, aiogram 3, Google Gemini, PostgreSQL, SQLAlchemy (async), Alembic and Docker.
 
----
+## Screenshots
 
-## 🖼️ Botdan Ko'rinish (Skrinshotlar)
+### User
 
-### Foydalanuvchi (User) Interfeysi
-<img width="562" height="457" alt="image" src="https://github.com/user-attachments/assets/8b73058f-1033-489c-91ea-1de94735df67" />
-<img width="541" height="363" alt="image" src="https://github.com/user-attachments/assets/68fa527b-4b93-436d-a4ac-c3c92251770b" />
-<img width="571" height="297" alt="image" src="https://github.com/user-attachments/assets/36a13d08-f9cd-4b4c-ac4b-53f79d9578f7" />
+<p align="center"><img src="https://github.com/user-attachments/assets/8b73058f-1033-489c-91ea-1de94735df67" width="300"></p>
+<p align="center"><img src="https://github.com/user-attachments/assets/68fa527b-4b93-436d-a4ac-c3c92251770b" width="300"></p>
+<p align="center"><img src="https://github.com/user-attachments/assets/36a13d08-f9cd-4b4c-ac4b-53f79d9578f7" width="300"></p>
 
+### Admin
 
----
+<p align="center"><img src="https://github.com/user-attachments/assets/944fdc8f-fd0f-41c5-9235-9775a4591c82" width="300"></p>
 
-### Admin Panel Interfeysi
-<img width="527" height="692" alt="image" src="https://github.com/user-attachments/assets/944fdc8f-fd0f-41c5-9235-9775a4591c82" />
+## How to run
 
-
----
-
-## 🚀 Botni Ishga Tushirish Qo'llanmasi
-
-Loyihani birinchi marta yoki keshni tozalab muammosiz ishga tushirish uchun quyidagi buyruqlarni terminalda ketma-ket bajaring:
+Create the environment file first:
 
 ```bash
-# 1. Docker keshini tozalash (Extraction snapshot xatoliklarini oldini olish uchun)
-docker builder prune -f
+cp .env.example .env
+```
 
-# 2. Konteynerlarni to'liq o'chirish
-docker-compose down
+Fill in `BOT_TOKEN`, `ADMIN_ID`, `GEMINI_API_KEY` and the `POSTGRES_*` values. `GEMINI_MODEL` is optional and defaults to `gemini-2.5-flash`.
 
-# 3. Keshsiz (no-cache) yangidan build qilish
-docker-compose build --no-cache
+### Docker (recommended)
 
-# 4. Botni orqa fonda (background) ishga tushirish
-docker-compose up -d
-⚙️ Foydali Docker Buyruqlari
-Botni to'xtatish: docker-compose down
+```bash
+docker compose up -d --build
+docker compose logs -f bot
+```
 
-Botni qayta yuklash (Restart): docker-compose restart bot
+The bot container connects to the `postgres` service on its own and applies migrations on start.
 
-Xatoliklar va Loglarni kuzatish: docker-compose logs -f bot
+### Local
+
+Requires Python 3.12 and a running PostgreSQL server. Set `POSTGRES_HOST` and `POSTGRES_PORT` in `.env` to point at it.
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+alembic upgrade head
+python main.py
+```
