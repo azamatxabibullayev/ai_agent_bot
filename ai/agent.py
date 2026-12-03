@@ -121,7 +121,6 @@ class AIAgent:
                     system_instruction=build_system_prompt(products_info),
                     max_output_tokens=600,
                     temperature=0.3,
-                    thinking_config=types.ThinkingConfig(thinking_budget=0),
                 ),
             )
         except Exception as exc:
