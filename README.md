@@ -28,7 +28,7 @@ Create the environment file first:
 cp .env.example .env
 ```
 
-Fill in `BOT_TOKEN`, `ADMIN_ID`, `GEMINI_API_KEY` and the `POSTGRES_*` values. `GEMINI_MODEL` is optional and defaults to `gemini-3.5-flash-lite`.
+Fill in `BOT_TOKEN`, `ADMIN_ID`, `GEMINI_API_KEY` and the `POSTGRES_*` values. `GEMINI_MODEL` is optional.
 
 ### Docker (recommended)
 
