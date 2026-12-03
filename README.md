@@ -12,7 +12,7 @@ Built with Python, aiogram 3, Google Gemini, PostgreSQL, SQLAlchemy (async), Ale
 
 ### User
 
-<img width="490" height="517" alt="image" src="https://github.com/user-attachments/assets/fd0913c9-82e9-4479-b12e-f0a4eebb3a7a" />
+<img width="448" height="513" alt="image" src="https://github.com/user-attachments/assets/a6642e23-68cf-4001-a379-09080540ce6e" />
 
 
 ### Admin
