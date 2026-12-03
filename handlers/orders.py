@@ -51,7 +51,6 @@ ADMIN_STATUS_NOTICES = {
 
 @dataclass
 class OrderRequest:
-    product_id: int
     quantity: int
     customer_name: str
     customer_phone: str
@@ -95,7 +94,6 @@ async def validate_order(session, data: dict) -> tuple[Optional[OrderRequest], O
         return None, INVALID_PHONE_TEXT, None
 
     request = OrderRequest(
-        product_id=product.id,
         quantity=quantity,
         customer_name=name[:255],
         customer_phone=phone,

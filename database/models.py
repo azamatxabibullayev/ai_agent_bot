@@ -97,7 +97,6 @@ class Order(Base):
     )
 
     user: Mapped[User] = relationship()
-    product: Mapped[Product] = relationship()
 
 
 class Conversation(Base):
