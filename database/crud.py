@@ -1,63 +1,89 @@
+import enum
+from typing import Optional
+
+from sqlalchemy import delete, func, not_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update, and_
 from sqlalchemy.orm import selectinload
-from database.models import Product, User, Order, Conversation
-from typing import Optional, List
-from datetime import datetime
+
+from database.models import Conversation, Order, OrderStatus, Product, User
 
 
-async def get_all_products(session: AsyncSession) -> List[Product]:
+class TransitionResult(enum.Enum):
+    OK = "ok"
+    NOT_FOUND = "not_found"
+    WRONG_STATUS = "wrong_status"
+    OUT_OF_STOCK = "out_of_stock"
+
+
+async def get_all_products(session: AsyncSession) -> list[Product]:
+    result = await session.execute(select(Product).order_by(Product.id))
+    return list(result.scalars())
+
+
+async def get_available_products(session: AsyncSession) -> list[Product]:
     result = await session.execute(
-        select(Product).where(Product.is_available == True).order_by(Product.name)
+        select(Product)
+        .where(Product.is_available.is_(True), Product.quantity > 0)
+        .order_by(Product.name, Product.id)
     )
-    return result.scalars().all()
-
-
-async def get_available_products(session: AsyncSession) -> List[Product]:
-    result = await session.execute(
-        select(Product).where(
-            and_(Product.is_available == True, Product.quantity > 0)
-        ).order_by(Product.name)
-    )
-    return result.scalars().all()
-
-
-async def search_products(session: AsyncSession, query: str) -> List[Product]:
-    search = f"%{query.lower()}%"
-    result = await session.execute(
-        select(Product).where(
-            and_(
-                Product.is_available == True,
-                Product.quantity > 0,
-            )
-        )
-    )
-    all_products = result.scalars().all()
-    filtered = [
-        p for p in all_products
-        if query.lower() in p.name.lower()
-           or query.lower() in p.model.lower()
-           or (p.color and query.lower() in p.color.lower())
-           or (p.storage and query.lower() in p.storage.lower())
-    ]
-    return filtered
+    return list(result.scalars())
 
 
 async def get_product_by_id(session: AsyncSession, product_id: int) -> Optional[Product]:
-    result = await session.execute(select(Product).where(Product.id == product_id))
-    return result.scalar_one_or_none()
+    return await session.get(Product, product_id)
 
 
-async def decrease_product_quantity(session: AsyncSession, product_id: int, qty: int = 1) -> bool:
-    product = await get_product_by_id(session, product_id)
-    if product and product.quantity >= qty:
-        product.quantity -= qty
-        if product.quantity == 0:
-            product.is_available = False
-        product.updated_at = datetime.utcnow()
-        await session.commit()
-        return True
-    return False
+async def create_product(
+        session: AsyncSession,
+        name: str,
+        model: str,
+        color: Optional[str],
+        storage: Optional[str],
+        price: int,
+        quantity: int,
+        description: Optional[str],
+) -> Product:
+    product = Product(
+        name=name,
+        model=model,
+        color=color,
+        storage=storage,
+        price=price,
+        quantity=quantity,
+        description=description,
+    )
+    session.add(product)
+    await session.commit()
+    return product
+
+
+async def set_product_price(session: AsyncSession, product_id: int, price: int) -> bool:
+    result = await session.execute(
+        update(Product).where(Product.id == product_id).values(price=price)
+    )
+    await session.commit()
+    return result.rowcount > 0
+
+
+async def set_product_quantity(session: AsyncSession, product_id: int, quantity: int) -> bool:
+    result = await session.execute(
+        update(Product).where(Product.id == product_id).values(quantity=quantity)
+    )
+    await session.commit()
+    return result.rowcount > 0
+
+
+async def toggle_product_availability(session: AsyncSession, product_id: int) -> Optional[Product]:
+    result = await session.execute(
+        update(Product)
+        .where(Product.id == product_id)
+        .values(is_available=not_(Product.is_available))
+        .returning(Product)
+    )
+    product = result.scalar_one_or_none()
+    await session.commit()
+    return product
 
 
 async def get_or_create_user(
@@ -66,22 +92,14 @@ async def get_or_create_user(
         username: Optional[str] = None,
         full_name: Optional[str] = None,
 ) -> User:
-    result = await session.execute(
-        select(User).where(User.telegram_id == telegram_id)
+    await session.execute(
+        pg_insert(User)
+        .values(telegram_id=telegram_id, username=username, full_name=full_name)
+        .on_conflict_do_nothing(index_elements=[User.telegram_id])
     )
-    user = result.scalar_one_or_none()
-
-    if not user:
-        user = User(
-            telegram_id=telegram_id,
-            username=username,
-            full_name=full_name,
-        )
-        session.add(user)
-        await session.commit()
-        await session.refresh(user)
-
-    return user
+    await session.commit()
+    result = await session.execute(select(User).where(User.telegram_id == telegram_id))
+    return result.scalar_one()
 
 
 async def update_user_contact(
@@ -90,41 +108,43 @@ async def update_user_contact(
         phone_number: Optional[str] = None,
         address: Optional[str] = None,
         full_name: Optional[str] = None,
-) -> Optional[User]:
-    result = await session.execute(
-        select(User).where(User.telegram_id == telegram_id)
-    )
-    user = result.scalar_one_or_none()
-    if user:
-        if phone_number:
-            user.phone_number = phone_number
-        if address:
-            user.address = address
-        if full_name:
-            user.full_name = full_name
-        user.updated_at = datetime.utcnow()
-        await session.commit()
-        await session.refresh(user)
-    return user
+) -> None:
+    values = {
+        key: value
+        for key, value in (
+            ("phone_number", phone_number),
+            ("address", address),
+            ("full_name", full_name),
+        )
+        if value
+    }
+    if not values:
+        return
+    await session.execute(update(User).where(User.telegram_id == telegram_id).values(**values))
+    await session.commit()
+
+
+async def get_user_telegram_ids(session: AsyncSession) -> list[int]:
+    result = await session.execute(select(User.telegram_id).order_by(User.id))
+    return list(result.scalars())
 
 
 async def create_order(
         session: AsyncSession,
         user_id: int,
-        product_id: Optional[int],
-        product_name: str,
-        quantity: int = 1,
-        customer_name: Optional[str] = None,
-        customer_phone: Optional[str] = None,
-        customer_address: Optional[str] = None,
-        notes: Optional[str] = None,
+        product: Product,
+        quantity: int,
+        customer_name: str,
+        customer_phone: str,
+        customer_address: str,
+        notes: Optional[str],
 ) -> Order:
     order = Order(
         user_id=user_id,
-        product_id=product_id,
-        product_name=product_name,
+        product_id=product.id,
+        product_name=product.model,
         quantity=quantity,
-        status="pending",
+        status=OrderStatus.NEW,
         customer_name=customer_name,
         customer_phone=customer_phone,
         customer_address=customer_address,
@@ -132,101 +152,137 @@ async def create_order(
     )
     session.add(order)
     await session.commit()
-    await session.refresh(order)
     return order
 
 
-async def get_order_by_id(session: AsyncSession, order_id: int) -> Optional[Order]:
+async def get_order(session: AsyncSession, order_id: int) -> Optional[Order]:
     result = await session.execute(
         select(Order)
-        .options(selectinload(Order.user), selectinload(Order.product))
+        .options(selectinload(Order.user))
         .where(Order.id == order_id)
+        .execution_options(populate_existing=True)
     )
     return result.scalar_one_or_none()
 
 
-async def get_user_orders(session: AsyncSession, telegram_id: int) -> List[Order]:
+async def get_user_orders(session: AsyncSession, telegram_id: int, limit: int = 10) -> list[Order]:
     result = await session.execute(
         select(Order)
-        .join(User)
-        .options(selectinload(Order.product))
+        .join(User, Order.user_id == User.id)
         .where(User.telegram_id == telegram_id)
-        .order_by(Order.created_at.desc())
+        .order_by(Order.id.desc())
+        .limit(limit)
     )
-    return result.scalars().all()
+    return list(result.scalars())
 
 
-async def save_message(
+async def get_recent_orders(session: AsyncSession, limit: int = 20) -> list[Order]:
+    result = await session.execute(select(Order).order_by(Order.id.desc()).limit(limit))
+    return list(result.scalars())
+
+
+async def get_order_stats(session: AsyncSession) -> dict:
+    status_rows = await session.execute(select(Order.status, func.count(Order.id)).group_by(Order.status))
+    by_status = {status: count for status, count in status_rows}
+    users = await session.scalar(select(func.count(User.id)))
+    stock = await session.scalar(
+        select(func.coalesce(func.sum(Product.quantity), 0)).where(Product.is_available.is_(True))
+    )
+    return {"by_status": by_status, "users": users or 0, "stock": stock or 0}
+
+
+async def _transition(
         session: AsyncSession,
-        telegram_id: int,
-        role: str,
-        message: str,
-):
-    conv = Conversation(
-        telegram_id=telegram_id,
-        role=role,
-        message=message,
+        order_id: int,
+        source: OrderStatus,
+        target: OrderStatus,
+        telegram_id: Optional[int] = None,
+        take_stock: bool = False,
+        return_stock: bool = False,
+) -> tuple[TransitionResult, Optional[Order]]:
+    query = select(Order).where(Order.id == order_id)
+    if telegram_id is not None:
+        query = query.join(User, Order.user_id == User.id).where(User.telegram_id == telegram_id)
+    order = (await session.execute(query)).scalar_one_or_none()
+    if order is None:
+        return TransitionResult.NOT_FOUND, None
+
+    product_id, quantity = order.product_id, order.quantity
+
+    changed = await session.execute(
+        update(Order).where(Order.id == order_id, Order.status == source).values(status=target)
     )
-    session.add(conv)
+    if changed.rowcount == 0:
+        await session.rollback()
+        return TransitionResult.WRONG_STATUS, await get_order(session, order_id)
+
+    if take_stock:
+        taken = await session.execute(
+            update(Product)
+            .where(Product.id == product_id, Product.is_available.is_(True), Product.quantity >= quantity)
+            .values(quantity=Product.quantity - quantity)
+        )
+        if taken.rowcount == 0:
+            await session.rollback()
+            await session.execute(
+                update(Order)
+                .where(Order.id == order_id, Order.status == source)
+                .values(status=OrderStatus.CANCELLED)
+            )
+            await session.commit()
+            return TransitionResult.OUT_OF_STOCK, await get_order(session, order_id)
+
+    if return_stock:
+        await session.execute(
+            update(Product).where(Product.id == product_id).values(quantity=Product.quantity + quantity)
+        )
+
     await session.commit()
+    return TransitionResult.OK, await get_order(session, order_id)
+
+
+async def customer_confirm_order(session: AsyncSession, order_id: int, telegram_id: int):
+    return await _transition(
+        session, order_id, OrderStatus.NEW, OrderStatus.PENDING, telegram_id=telegram_id, take_stock=True
+    )
+
+
+async def customer_cancel_order(session: AsyncSession, order_id: int, telegram_id: int):
+    return await _transition(
+        session, order_id, OrderStatus.NEW, OrderStatus.CANCELLED, telegram_id=telegram_id
+    )
+
+
+async def admin_confirm_order(session: AsyncSession, order_id: int):
+    return await _transition(session, order_id, OrderStatus.PENDING, OrderStatus.CONFIRMED)
+
+
+async def admin_cancel_order(session: AsyncSession, order_id: int):
+    return await _transition(
+        session, order_id, OrderStatus.PENDING, OrderStatus.CANCELLED, return_stock=True
+    )
 
 
 async def get_conversation_history(
-        session: AsyncSession,
-        telegram_id: int,
-        limit: int = 20,
-) -> List[Conversation]:
+        session: AsyncSession, telegram_id: int, limit: int
+) -> list[Conversation]:
     result = await session.execute(
         select(Conversation)
         .where(Conversation.telegram_id == telegram_id)
-        .order_by(Conversation.created_at.desc())
+        .order_by(Conversation.id.desc())
         .limit(limit)
     )
-    messages = result.scalars().all()
-    return list(reversed(messages))
+    return list(reversed(result.scalars().all()))
 
 
-async def clear_conversation_history(session: AsyncSession, telegram_id: int):
-    result = await session.execute(
-        select(Conversation).where(Conversation.telegram_id == telegram_id)
-    )
-    convs = result.scalars().all()
-    for conv in convs:
-        await session.delete(conv)
+async def save_exchange(
+        session: AsyncSession, telegram_id: int, user_text: str, model_text: str
+) -> None:
+    session.add(Conversation(telegram_id=telegram_id, role="user", message=user_text))
+    session.add(Conversation(telegram_id=telegram_id, role="model", message=model_text))
     await session.commit()
 
 
-async def seed_products(session: AsyncSession):
-    result = await session.execute(select(Product))
-    existing = result.scalars().first()
-    if existing:
-        return
-
-    products = [
-        Product(name="iPhone 15", model="iPhone 15 128GB", color="Black", storage="128GB",
-                price=12500000, quantity=5, description="Apple iPhone 15, 128GB, qora rang"),
-        Product(name="iPhone 15", model="iPhone 15 128GB", color="Blue", storage="128GB",
-                price=12500000, quantity=3, description="Apple iPhone 15, 128GB, ko'k rang"),
-        Product(name="iPhone 15", model="iPhone 15 256GB", color="Black", storage="256GB",
-                price=14500000, quantity=2, description="Apple iPhone 15, 256GB, qora rang"),
-        Product(name="iPhone 15 Pro", model="iPhone 15 Pro 256GB", color="Titanium", storage="256GB",
-                price=18000000, quantity=4, description="Apple iPhone 15 Pro, 256GB, titanium rang"),
-        Product(name="iPhone 15 Pro", model="iPhone 15 Pro 512GB", color="Black", storage="512GB",
-                price=22000000, quantity=2, description="Apple iPhone 15 Pro, 512GB, qora rang"),
-        Product(name="iPhone 15 Pro Max", model="iPhone 15 Pro Max 256GB", color="Titanium", storage="256GB",
-                price=24000000, quantity=3, description="Apple iPhone 15 Pro Max, 256GB"),
-        Product(name="iPhone 14", model="iPhone 14 128GB", color="Purple", storage="128GB",
-                price=9500000, quantity=6, description="Apple iPhone 14, 128GB, binafsha"),
-        Product(name="iPhone 14 Pro", model="iPhone 14 Pro 256GB", color="Gold", storage="256GB",
-                price=15000000, quantity=2, description="Apple iPhone 14 Pro, 256GB, oltin"),
-        Product(name="Samsung Galaxy S24", model="Samsung Galaxy S24 256GB", color="Black", storage="256GB",
-                price=11000000, quantity=4, description="Samsung Galaxy S24, 256GB, qora"),
-        Product(name="Samsung Galaxy S24 Ultra", model="Samsung Galaxy S24 Ultra 512GB", color="Titanium",
-                storage="512GB",
-                price=20000000, quantity=2, description="Samsung Galaxy S24 Ultra, 512GB"),
-    ]
-
-    for product in products:
-        session.add(product)
+async def clear_conversation_history(session: AsyncSession, telegram_id: int) -> None:
+    await session.execute(delete(Conversation).where(Conversation.telegram_id == telegram_id))
     await session.commit()
-    print("✅ Seed products added successfully")
